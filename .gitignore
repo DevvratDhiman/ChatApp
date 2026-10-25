@@ -1,0 +1,28 @@
+
+@'
+# Personal notes
+/z_ignore/
+
+# Node dependencies
+/node_modules/
+
+# Temporary local proxy
+/local-proxy.cjs
+
+# .NET generated files
+**/bin/
+**/obj/
+**/publish/
+**/publish.tar.gz
+
+# Environment files and secrets
+.env
+.env.*
+!.env.example
+
+# IDE files
+.vs/
+.vscode/
+*.user
+*.suo
+'@ | Set-Content -Encoding utf8 .gitignore
