@@ -68,6 +68,50 @@ pipeline {
                 '''
             }
         }
+        
+stage('Deploy Backend') {
+    steps {
+        withCredentials([
+            sshUserPrivateKey(
+                credentialsId: 'chatapp-backend-deploy',
+                keyFileVariable: 'SSH_KEY',
+                usernameVariable: 'SSH_USER'
+            )
+        ]) {
+            sh '''
+                set -eu
+
+                BACKEND="10.20.2.4"
+                STAGING="/opt/chatapp-staging"
+
+                test -s "$WORKSPACE/publish/ChatApp.Api.dll"
+
+                echo "Uploading published application..."
+
+                scp -r \
+                    -i "$SSH_KEY" \
+                    -o IdentitiesOnly=yes \
+                    -o BatchMode=yes \
+                    -o StrictHostKeyChecking=yes \
+                    "$WORKSPACE"/publish/. \
+                    "$SSH_USER@$BACKEND:$STAGING/"
+
+                echo "Starting backend deployment..."
+
+                ssh \
+                    -i "$SSH_KEY" \
+                    -o IdentitiesOnly=yes \
+                    -o BatchMode=yes \
+                    -o StrictHostKeyChecking=yes \
+                    "$SSH_USER@$BACKEND" \
+                    'sudo -n /usr/local/sbin/deploy-chatapp-backend'
+
+                echo "Deployment script completed."
+            '''
+        }
+    }
+}
+
     }
 
     post {
