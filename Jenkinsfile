@@ -69,6 +69,42 @@ pipeline {
             }
         }
         
+stage('Package & Archive Artifact') {
+    steps {
+        script {
+            def commitSha = sh(
+                script: 'git rev-parse --short=8 HEAD',
+                returnStdout: true
+            ).trim()
+
+            env.ARTIFACT_NAME =
+                "chatapp-backend-${env.BUILD_NUMBER}-${commitSha}.tar.gz"
+        }
+
+        sh '''
+            set -eu
+
+            test -f "$WORKSPACE/publish/ChatApp.Api.dll"
+
+            tar -czf "$WORKSPACE/$ARTIFACT_NAME" \
+                -C "$WORKSPACE/publish" .
+
+            cd "$WORKSPACE"
+
+            sha256sum "$ARTIFACT_NAME" \
+                > "$ARTIFACT_NAME.sha256"
+
+            echo "Artifact created:"
+            ls -lh "$ARTIFACT_NAME" "$ARTIFACT_NAME.sha256"
+        '''
+
+        archiveArtifacts(
+            artifacts: 'chatapp-backend-*.tar.gz,chatapp-backend-*.tar.gz.sha256',
+            fingerprint: true
+        )
+    }
+}
+
 stage('Deploy Backend') {
     steps {
         withCredentials([
