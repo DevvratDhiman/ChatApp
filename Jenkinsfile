@@ -17,45 +17,66 @@ pipeline {
         stage('Verify Environment') {
             steps {
                 sh '''
-    set -eu
-    echo "Agent: $(hostname)"
-    echo "Execution user: $(whoami)"
-    echo "HOME: $HOME"
-    echo "PATH: $PATH"
-    dotnet --version
-    dotnet --info
-    command -v dotnet
-    command -v dotnet-sonarscanner || true
-'''
-            }
-        }
-
-        stage('Restore') {
-            steps {
-                sh '''
-                    dotnet restore ChatApp.Api/ChatApp.Api.csproj
+                    set -eu
+                    echo "Agent: $(hostname)"
+                    echo "Execution user: $(whoami)"
+                    echo "HOME: $HOME"
+                    dotnet --version
+                    command -v dotnet
+                    test -x "$HOME/.dotnet/tools/dotnet-sonarscanner"
+                    echo "SonarScanner found."
                 '''
             }
         }
 
-        stage('Build') {
+        stage('SonarQube Analysis') {
             steps {
-                sh '''
-                    dotnet build ChatApp.Api/ChatApp.Api.csproj \
-                        --configuration Release \
-                        --no-restore
-                '''
+                withSonarQubeEnv('SonarQube-ChatApp') {
+                    sh '''
+                        set -eu
+
+                        SCANNER="$HOME/.dotnet/tools/dotnet-sonarscanner"
+
+                        echo "Starting SonarQube analysis..."
+
+                        "$SCANNER" begin \
+                            /k:"chatapp-api" \
+                            /d:sonar.host.url="$SONAR_HOST_URL" \
+                            /d:sonar.token="$SONAR_AUTH_TOKEN"
+
+                        dotnet restore ChatApp.Api/ChatApp.Api.csproj
+
+                        dotnet build ChatApp.Api/ChatApp.Api.csproj \
+                            --configuration Release \
+                            --no-restore
+
+                        dotnet test ChatApp.Api/ChatApp.Api.csproj \
+                            --configuration Release \
+                            --no-build \
+                            --no-restore
+
+                        "$SCANNER" end \
+                            /d:sonar.token="$SONAR_AUTH_TOKEN"
+
+                        echo "SonarQube analysis submitted."
+                    '''
+                }
             }
         }
 
-        stage('Test') {
+        stage('Quality Gate') {
             steps {
-                sh '''
-                    dotnet test ChatApp.Api/ChatApp.Api.csproj \
-                        --configuration Release \
-                        --no-build \
-                        --no-restore
-                '''
+                timeout(time: 10, unit: 'MINUTES') {
+                    script {
+                        def qualityGate = waitForQualityGate()
+
+                        echo "SonarQube Quality Gate: ${qualityGate.status}"
+
+                        if (qualityGate.status != 'OK') {
+                            error "Quality Gate failed: ${qualityGate.status}"
+                        }
+                    }
+                }
             }
         }
 
@@ -73,102 +94,99 @@ pipeline {
                 '''
             }
         }
-        
-stage('Package & Archive Artifact') {
-    steps {
-        script {
-            def commitSha = sh(
-                script: 'git rev-parse --short=8 HEAD',
-                returnStdout: true
-            ).trim()
 
-            env.ARTIFACT_NAME =
-                "chatapp-backend-${env.BUILD_NUMBER}-${commitSha}.tar.gz"
+        stage('Package & Archive Artifact') {
+            steps {
+                script {
+                    def commitSha = sh(
+                        script: 'git rev-parse --short=8 HEAD',
+                        returnStdout: true
+                    ).trim()
+
+                    env.ARTIFACT_NAME =
+                        "chatapp-backend-${env.BUILD_NUMBER}-${commitSha}.tar.gz"
+                }
+
+                sh '''
+                    set -eu
+
+                    test -f "$WORKSPACE/publish/ChatApp.Api.dll"
+
+                    tar -czf "$WORKSPACE/$ARTIFACT_NAME" \
+                        -C "$WORKSPACE/publish" .
+
+                    cd "$WORKSPACE"
+
+                    sha256sum "$ARTIFACT_NAME" \
+                        > "$ARTIFACT_NAME.sha256"
+
+                    echo "Artifact created:"
+                    ls -lh "$ARTIFACT_NAME" "$ARTIFACT_NAME.sha256"
+                '''
+
+                archiveArtifacts(
+                    artifacts: 'chatapp-backend-*.tar.gz,chatapp-backend-*.tar.gz.sha256',
+                    fingerprint: true
+                )
+            }
         }
 
-        sh '''
-            set -eu
+        stage('Deploy Backend') {
+            steps {
+                withCredentials([
+                    sshUserPrivateKey(
+                        credentialsId: 'chatapp-backend-deploy',
+                        keyFileVariable: 'SSH_KEY',
+                        usernameVariable: 'SSH_USER'
+                    )
+                ]) {
+                    sh '''
+                        set -eu
 
-            test -f "$WORKSPACE/publish/ChatApp.Api.dll"
+                        BACKEND="10.20.2.4"
+                        STAGING="/opt/chatapp-staging"
+                        ARTIFACT="$WORKSPACE/$ARTIFACT_NAME"
+                        CHECKSUM="$ARTIFACT.sha256"
+                        DEPLOY_DIR="$WORKSPACE/artifact-deploy"
 
-            tar -czf "$WORKSPACE/$ARTIFACT_NAME" \
-                -C "$WORKSPACE/publish" .
+                        test -s "$ARTIFACT"
+                        test -s "$CHECKSUM"
 
-            cd "$WORKSPACE"
+                        echo "Verifying artifact checksum..."
+                        cd "$WORKSPACE"
+                        sha256sum -c "$ARTIFACT_NAME.sha256"
 
-            sha256sum "$ARTIFACT_NAME" \
-                > "$ARTIFACT_NAME.sha256"
+                        echo "Extracting deployment artifact..."
+                        rm -rf "$DEPLOY_DIR"
+                        mkdir -p "$DEPLOY_DIR"
 
-            echo "Artifact created:"
-            ls -lh "$ARTIFACT_NAME" "$ARTIFACT_NAME.sha256"
-        '''
+                        tar -xzf "$ARTIFACT" -C "$DEPLOY_DIR"
 
-        archiveArtifacts(
-            artifacts: 'chatapp-backend-*.tar.gz,chatapp-backend-*.tar.gz.sha256',
-            fingerprint: true
-        )
-    }
-}
+                        test -s "$DEPLOY_DIR/ChatApp.Api.dll"
 
+                        echo "Uploading packaged application..."
+                        scp -r \
+                            -i "$SSH_KEY" \
+                            -o IdentitiesOnly=yes \
+                            -o BatchMode=yes \
+                            -o StrictHostKeyChecking=yes \
+                            "$DEPLOY_DIR/." \
+                            "$SSH_USER@$BACKEND:$STAGING/"
 
-stage('Deploy Backend') {
-    steps {
-        withCredentials([
-            sshUserPrivateKey(
-                credentialsId: 'chatapp-backend-deploy',
-                keyFileVariable: 'SSH_KEY',
-                usernameVariable: 'SSH_USER'
-            )
-        ]) {
-            sh '''
-                set -eu
+                        echo "Starting backend deployment..."
+                        ssh \
+                            -i "$SSH_KEY" \
+                            -o IdentitiesOnly=yes \
+                            -o BatchMode=yes \
+                            -o StrictHostKeyChecking=yes \
+                            "$SSH_USER@$BACKEND" \
+                            'sudo -n /usr/local/sbin/deploy-chatapp-backend'
 
-                BACKEND="10.20.2.4"
-                STAGING="/opt/chatapp-staging"
-                ARTIFACT="$WORKSPACE/$ARTIFACT_NAME"
-                CHECKSUM="$ARTIFACT.sha256"
-                DEPLOY_DIR="$WORKSPACE/artifact-deploy"
-
-                test -s "$ARTIFACT"
-                test -s "$CHECKSUM"
-
-                echo "Verifying artifact checksum..."
-                cd "$WORKSPACE"
-                sha256sum -c "$ARTIFACT_NAME.sha256"
-
-                echo "Extracting deployment artifact..."
-                rm -rf "$DEPLOY_DIR"
-                mkdir -p "$DEPLOY_DIR"
-
-                tar -xzf "$ARTIFACT" -C "$DEPLOY_DIR"
-
-                test -s "$DEPLOY_DIR/ChatApp.Api.dll"
-
-                echo "Uploading packaged application..."
-                scp -r \
-                    -i "$SSH_KEY" \
-                    -o IdentitiesOnly=yes \
-                    -o BatchMode=yes \
-                    -o StrictHostKeyChecking=yes \
-                    "$DEPLOY_DIR/." \
-                    "$SSH_USER@$BACKEND:$STAGING/"
-
-                echo "Starting backend deployment..."
-                ssh \
-                    -i "$SSH_KEY" \
-                    -o IdentitiesOnly=yes \
-                    -o BatchMode=yes \
-                    -o StrictHostKeyChecking=yes \
-                    "$SSH_USER@$BACKEND" \
-                    'sudo -n /usr/local/sbin/deploy-chatapp-backend'
-
-                echo "Deployment script completed."
-            '''
+                        echo "Deployment script completed."
+                    '''
+                }
+            }
         }
-    }
-}
-
-
     }
 
     post {
