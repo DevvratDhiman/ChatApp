@@ -105,6 +105,7 @@ stage('Package & Archive Artifact') {
     }
 }
 
+
 stage('Deploy Backend') {
     steps {
         withCredentials([
@@ -119,21 +120,35 @@ stage('Deploy Backend') {
 
                 BACKEND="10.20.2.4"
                 STAGING="/opt/chatapp-staging"
+                ARTIFACT="$WORKSPACE/$ARTIFACT_NAME"
+                CHECKSUM="$ARTIFACT.sha256"
+                DEPLOY_DIR="$WORKSPACE/artifact-deploy"
 
-                test -s "$WORKSPACE/publish/ChatApp.Api.dll"
+                test -s "$ARTIFACT"
+                test -s "$CHECKSUM"
 
-                echo "Uploading published application..."
+                echo "Verifying artifact checksum..."
+                cd "$WORKSPACE"
+                sha256sum -c "$ARTIFACT_NAME.sha256"
 
+                echo "Extracting deployment artifact..."
+                rm -rf "$DEPLOY_DIR"
+                mkdir -p "$DEPLOY_DIR"
+
+                tar -xzf "$ARTIFACT" -C "$DEPLOY_DIR"
+
+                test -s "$DEPLOY_DIR/ChatApp.Api.dll"
+
+                echo "Uploading packaged application..."
                 scp -r \
                     -i "$SSH_KEY" \
                     -o IdentitiesOnly=yes \
                     -o BatchMode=yes \
                     -o StrictHostKeyChecking=yes \
-                    "$WORKSPACE"/publish/. \
+                    "$DEPLOY_DIR/." \
                     "$SSH_USER@$BACKEND:$STAGING/"
 
                 echo "Starting backend deployment..."
-
                 ssh \
                     -i "$SSH_KEY" \
                     -o IdentitiesOnly=yes \
@@ -147,6 +162,7 @@ stage('Deploy Backend') {
         }
     }
 }
+
 
     }
 
