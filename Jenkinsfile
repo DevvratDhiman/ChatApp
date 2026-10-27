@@ -17,11 +17,16 @@ pipeline {
         stage('Verify Environment') {
             steps {
                 sh '''
-                    set -eu
-                    echo "Agent: $(hostname)"
-                    dotnet --version
-                    dotnet --info
-                '''
+    set -eu
+    echo "Agent: $(hostname)"
+    echo "Execution user: $(whoami)"
+    echo "HOME: $HOME"
+    echo "PATH: $PATH"
+    dotnet --version
+    dotnet --info
+    command -v dotnet
+    command -v dotnet-sonarscanner || true
+'''
             }
         }
 
