@@ -36,25 +36,41 @@ pipeline {
                         set -eu
 
                         SCANNER="$HOME/.dotnet/tools/dotnet-sonarscanner"
+                        COVERAGE_REPORT="$WORKSPACE/ChatApp.Api.Tests/TestResults/coverage.opencover.xml"
 
                         echo "Starting SonarQube analysis..."
 
+                        echo "Restoring solution..."
+                        dotnet restore ChatApp.slnx
+
+                        echo "Starting SonarScanner..."
                         "$SCANNER" begin \
                             /k:"chatapp-api" \
                             /d:sonar.host.url="$SONAR_HOST_URL" \
-                            /d:sonar.token="$SONAR_AUTH_TOKEN"
+                            /d:sonar.token="$SONAR_AUTH_TOKEN" \
+                            /d:sonar.cs.opencover.reportsPaths="$COVERAGE_REPORT"
 
-                        dotnet restore ChatApp.Api/ChatApp.Api.csproj
-
-                        dotnet build ChatApp.Api/ChatApp.Api.csproj \
+                        echo "Building solution..."
+                        dotnet build ChatApp.slnx \
                             --configuration Release \
                             --no-restore
 
-                        dotnet test ChatApp.Api/ChatApp.Api.csproj \
+                        echo "Running API tests and collecting coverage..."
+                        mkdir -p "$(dirname "$COVERAGE_REPORT")"
+
+                        dotnet test ChatApp.Api.Tests/ChatApp.Api.Tests.csproj \
                             --configuration Release \
                             --no-build \
-                            --no-restore
+                            --no-restore \
+                            /p:CollectCoverage=true \
+                            /p:CoverletOutputFormat=opencover \
+                            /p:CoverletOutput="$COVERAGE_REPORT"
 
+                        echo "Verifying coverage report..."
+                        test -s "$COVERAGE_REPORT"
+                        ls -lh "$COVERAGE_REPORT"
+
+                        echo "Submitting SonarQube analysis..."
                         "$SCANNER" end \
                             /d:sonar.token="$SONAR_AUTH_TOKEN"
 
@@ -83,6 +99,8 @@ pipeline {
         stage('Publish') {
             steps {
                 sh '''
+                    set -eu
+
                     dotnet publish ChatApp.Api/ChatApp.Api.csproj \
                         --configuration Release \
                         --no-build \

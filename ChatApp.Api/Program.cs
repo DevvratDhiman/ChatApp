@@ -170,3 +170,5 @@ app.Run();
 record ChatMessage(long Id, string User, string Text);
 
 record CreateMessageRequest(string User, string Text);
+
+public partial class Program { }
