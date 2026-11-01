@@ -15,7 +15,9 @@ steps:
     hostname
     whoami
     dotnet --version
+    /home/azureuser/.dotnet/tools/dotnet-sonarscanner --version
   displayName: 'Verify environment'
+
 # Temporary branch diagnostic
 - script: |
     echo "Build.SourceBranch=$(Build.SourceBranch)"
@@ -23,19 +25,21 @@ steps:
     echo "Build.Reason=$(Build.Reason)"
   displayName: 'Diagnose current run'
 
-- task: SonarQubePrepare@8
-  displayName: 'Prepare SonarQube analysis'
-  condition: always()
-  inputs:
-    SonarQube: 'SonarQube-ChatApp'
-    scannerMode: 'dotnet'
-    projectKey: 'chatapp-api-ado-tester'
-    extraProperties: |
-      sonar.cs.opencover.reportsPaths=ChatApp.Api.Tests/TestResults/coverage.opencover.xml
-
 # Restore
 - script: dotnet restore ChatApp.slnx
   displayName: 'Restore dependencies'
+
+# Begin SonarQube analysis
+- script: |
+    /home/azureuser/.dotnet/tools/dotnet-sonarscanner begin \
+      /k:"chatapp-api-ado-tester" \
+      /d:sonar.host.url="http://10.30.3.4:9000" \
+      /d:sonar.token="$SONAR_TOKEN" \
+      /d:sonar.cs.opencover.reportsPaths="ChatApp.Api.Tests/TestResults/coverage.opencover.xml"
+  displayName: 'Begin SonarQube analysis'
+  condition: eq(variables['Build.SourceBranch'], 'refs/heads/testing')
+  env:
+    SONAR_TOKEN: $(SONAR_TOKEN)
 
 # Build
 - script: dotnet build ChatApp.slnx --configuration Release --no-restore
@@ -51,14 +55,11 @@ steps:
       /p:CoverletOutput=./TestResults/coverage.opencover.xml
   displayName: 'Run tests and collect coverage'
 
-# Analyze
-- task: SonarQubeAnalyze@8
-  displayName: 'Run SonarQube analysis'
-  condition: eq(variables['Build.SourceBranch'], 'refs/heads/testing')
-
-# Publish Quality Gate result
-- task: SonarQubePublish@8
-  displayName: 'Publish Quality Gate'
+# End analysis and upload results
+- script: |
+    /home/azureuser/.dotnet/tools/dotnet-sonarscanner end \
+      /d:sonar.token="$SONAR_TOKEN"
+  displayName: 'Complete SonarQube analysis'
   condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/testing'))
-  inputs:
-    pollingTimeoutSec: '300'
+  env:
+    SONAR_TOKEN: $(SONAR_TOKEN)
