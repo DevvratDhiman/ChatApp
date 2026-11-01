@@ -8,13 +8,17 @@ steps:
 - checkout: self
   fetchDepth: 0
 
+
 # Verify the self-hosted agent
 - script: |
     echo "=== Agent ==="
     hostname
     whoami
     dotnet --version
-    /home/azureuser/.dotnet/tools/dotnet-sonarscanner --version
+    echo "=== SonarScanner installation ==="
+    test -x /home/azureuser/.dotnet/tools/dotnet-sonarscanner \
+      && echo "SonarScanner executable exists" \
+      || exit 1
   displayName: 'Verify environment'
 
 # Temporary branch diagnostic
