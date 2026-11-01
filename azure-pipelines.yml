@@ -1,6 +1,6 @@
 
 trigger:
-- tester
+- testing
 
 pool:
   name: ChatApp-Shared-Lab
@@ -16,17 +16,11 @@ steps:
     whoami
     dotnet --version
   displayName: 'Verify environment'
-  #diagnose
-- script: |
-    echo "Build.SourceBranch=$(Build.SourceBranch)"
-    echo "Build.SourceBranchName=$(Build.SourceBranchName)"
-    echo "Build.Reason=$(Build.Reason)"
-    echo "Build.Repository.Name=$(Build.Repository.Name)"
-  displayName: 'Diagnose pipeline branch'
+
 # Prepare SonarQube analysis
 - task: SonarQubePrepare@8
   displayName: 'Prepare SonarQube analysis'
-  condition: eq(variables['Build.SourceBranch'], 'refs/heads/tester')
+  condition: eq(variables['Build.SourceBranch'], 'refs/heads/testing')
   inputs:
     SonarQube: 'SonarQube-ChatApp'
     scannerMode: 'dotnet'
@@ -55,11 +49,11 @@ steps:
 # Analyze
 - task: SonarQubeAnalyze@8
   displayName: 'Run SonarQube analysis'
-  condition: eq(variables['Build.SourceBranch'], 'refs/heads/tester')
+  condition: eq(variables['Build.SourceBranch'], 'refs/heads/testing')
 
 # Publish Quality Gate result
 - task: SonarQubePublish@8
   displayName: 'Publish Quality Gate'
-  condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/tester'))
+  condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/testing'))
   inputs:
     pollingTimeoutSec: '300'
