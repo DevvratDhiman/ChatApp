@@ -6,19 +6,27 @@ pool:
   name: ChatApp-Shared-Lab
 
 steps:
+- checkout: self
+
 - script: |
-    echo "=== Agent Identity ==="
+    echo "=== Agent ==="
     hostname
     whoami
-    id
-
-    echo "=== Agent Environment ==="
-    echo "Agent: $AGENT_NAME"
-    echo "Agent directory: $AGENT_HOMEDIRECTORY"
-    echo "Work directory: $AGENT_WORKFOLDER"
-    pwd
-
-    echo "=== .NET SDK ==="
     dotnet --version
-    command -v dotnet
-  displayName: 'Verify self-hosted agent'
+    dotnet --list-sdks
+  displayName: 'Verify environment'
+
+- script: dotnet restore ChatApp.slnx
+  displayName: 'Restore dependencies'
+
+- script: dotnet build ChatApp.slnx --configuration Release --no-restore
+  displayName: 'Build solution'
+
+- script: |
+    dotnet test ChatApp.Api.Tests/ChatApp.Api.Tests.csproj \
+      --configuration Release \
+      --no-build \
+      /p:CollectCoverage=true \
+      /p:CoverletOutputFormat=opencover \
+      /p:CoverletOutput=./TestResults/coverage.opencover.xml
+  displayName: 'Run tests and collect coverage'
