@@ -16,7 +16,13 @@ steps:
     whoami
     dotnet --version
   displayName: 'Verify environment'
-
+  #diagnose
+- script: |
+    echo "Build.SourceBranch=$(Build.SourceBranch)"
+    echo "Build.SourceBranchName=$(Build.SourceBranchName)"
+    echo "Build.Reason=$(Build.Reason)"
+    echo "Build.Repository.Name=$(Build.Repository.Name)"
+  displayName: 'Diagnose pipeline branch'
 # Prepare SonarQube analysis
 - task: SonarQubePrepare@8
   displayName: 'Prepare SonarQube analysis'
