@@ -1,19 +1,24 @@
-# Starter pipeline
-# Start with a minimal pipeline that you can customize to build and deploy your code.
-# Add steps that build, run tests, deploy, and more:
-# https://aka.ms/yaml
 
 trigger:
-- testing
+- tester
 
 pool:
-  vmImage: ubuntu-latest
+  name: ChatApp-Shared-Lab
 
 steps:
-- script: echo Hello, world!
-  displayName: 'Run a one-line script'
-
 - script: |
-    echo Add other tasks to build, test, and deploy your project.
-    echo See https://aka.ms/yaml
-  displayName: 'Run a multi-line script'
+    echo "=== Agent Identity ==="
+    hostname
+    whoami
+    id
+
+    echo "=== Agent Environment ==="
+    echo "Agent: $AGENT_NAME"
+    echo "Agent directory: $AGENT_HOMEDIRECTORY"
+    echo "Work directory: $AGENT_WORKFOLDER"
+    pwd
+
+    echo "=== .NET SDK ==="
+    dotnet --version
+    command -v dotnet
+  displayName: 'Verify self-hosted agent'
