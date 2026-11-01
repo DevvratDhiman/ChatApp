@@ -7,21 +7,36 @@ pool:
 
 steps:
 - checkout: self
+  fetchDepth: 0
 
+# Verify the self-hosted agent
 - script: |
     echo "=== Agent ==="
     hostname
     whoami
     dotnet --version
-    dotnet --list-sdks
   displayName: 'Verify environment'
 
+# Prepare SonarQube analysis
+- task: SonarQubePrepare@8
+  displayName: 'Prepare SonarQube analysis'
+  condition: eq(variables['Build.SourceBranch'], 'refs/heads/tester')
+  inputs:
+    SonarQube: 'SonarQube-ChatApp'
+    scannerMode: 'dotnet'
+    projectKey: 'chatapp-api-ado-tester'
+    extraProperties: |
+      sonar.cs.opencover.reportsPaths=ChatApp.Api.Tests/TestResults/coverage.opencover.xml
+
+# Restore
 - script: dotnet restore ChatApp.slnx
   displayName: 'Restore dependencies'
 
+# Build
 - script: dotnet build ChatApp.slnx --configuration Release --no-restore
   displayName: 'Build solution'
 
+# Test and coverage
 - script: |
     dotnet test ChatApp.Api.Tests/ChatApp.Api.Tests.csproj \
       --configuration Release \
@@ -30,3 +45,15 @@ steps:
       /p:CoverletOutputFormat=opencover \
       /p:CoverletOutput=./TestResults/coverage.opencover.xml
   displayName: 'Run tests and collect coverage'
+
+# Analyze
+- task: SonarQubeAnalyze@8
+  displayName: 'Run SonarQube analysis'
+  condition: eq(variables['Build.SourceBranch'], 'refs/heads/tester')
+
+# Publish Quality Gate result
+- task: SonarQubePublish@8
+  displayName: 'Publish Quality Gate'
+  condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/tester'))
+  inputs:
+    pollingTimeoutSec: '300'
