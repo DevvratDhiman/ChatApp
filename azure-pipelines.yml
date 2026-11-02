@@ -70,6 +70,22 @@ steps:
   
 # Publish Quality Gate result
 
+- script: |
+    echo "=== Workspace ==="
+    pwd
+
+    echo "=== Search for Sonar report metadata ==="
+    find . -type f -name "report-task.txt" -print 2>/dev/null
+
+    echo "=== SonarScanner output directory ==="
+    if [ -d ".sonarqube" ]; then
+      find .sonarqube -maxdepth 5 -type f -print | head -80
+    else
+      echo ".sonarqube directory not found"
+    fi
+  displayName: 'Diagnose SonarScanner report location'
+  condition: always()
+
 # Wait for SonarQube processing and enforce Quality Gate
 - script: |
     set -euo pipefail
