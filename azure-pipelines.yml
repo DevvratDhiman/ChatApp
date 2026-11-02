@@ -1,174 +1,133 @@
+
 trigger:
-- testing
+  branches:
+    include:
+      - testing
+
+# Keep PR validation separate for now.
+# This pipeline intentionally scans testing as main-branch analysis.
 
 pool:
   name: ChatApp-Shared-Lab
 
 steps:
+# Step 1: Checkout complete Git history for SCM analysis
 - checkout: self
   fetchDepth: 0
 
-
-# Verify the self-hosted agent
+# Step 2: Verify existing agent environment
 - script: |
-    echo "=== Agent ==="
+    set -eu
+    echo "===== ENVIRONMENT ====="
     hostname
     whoami
     dotnet --version
-    echo "=== SonarScanner installation ==="
-    test -x /home/azureuser/.dotnet/tools/dotnet-sonarscanner \
-      && echo "SonarScanner executable exists" \
-      || exit 1
-  displayName: 'Verify environment'
+    command -v dotnet
+    command -v python3
+    command -v curl
+    command -v jq
+  displayName: 'Verify agent environment'
 
-# Temporary branch diagnostic
+# Step 3: Prepare SonarQube analysis
+- task: SonarQubePrepare@8
+  displayName: 'Prepare SonarQube Analysis'
+  inputs:
+    SonarQube: 'SonarQube-ChatApp'
+    scannerMode: 'dotnet'
+    projectKey: 'chatapp-api-ado-tester'
+    extraProperties: |
+      sonar.cs.opencover.reportsPaths=$(Build.SourcesDirectory)/TestResults/**/coverage.opencover.xml
+
+# Step 4: Restore
 - script: |
-    echo "Build.SourceBranch=$(Build.SourceBranch)"
-    echo "Build.SourceBranchName=$(Build.SourceBranchName)"
-    echo "Build.Reason=$(Build.Reason)"
-  displayName: 'Diagnose current run'
+    dotnet restore ChatApp.slnx
+  displayName: 'Restore NuGet packages'
 
-# Restore
-- script: dotnet restore ChatApp.slnx
-  displayName: 'Restore dependencies'
-
-# Begin SonarQube analysis
+# Step 5: Build
 - script: |
-    /home/azureuser/.dotnet/tools/dotnet-sonarscanner begin \
-      /k:"chatapp-api-ado-tester" \
-      /d:sonar.host.url="http://10.30.3.4:9000" \
-      /d:sonar.token="$SONAR_TOKEN" \
-      /d:sonar.cs.opencover.reportsPaths="ChatApp.Api.Tests/TestResults/coverage.opencover.xml"
-  displayName: 'Begin SonarQube analysis'
-  condition: eq(variables['Build.SourceBranch'], 'refs/heads/testing')
-  env:
-    SONAR_TOKEN: $(SONAR_TOKEN)
-
-# Build
-- script: dotnet build ChatApp.slnx --configuration Release --no-restore
+    dotnet build ChatApp.slnx --configuration Release --no-restore
   displayName: 'Build solution'
 
-# Test and coverage
+# Step 6: Test and generate OpenCover coverage
 - script: |
+    set -eu
+
     dotnet test ChatApp.Api.Tests/ChatApp.Api.Tests.csproj \
       --configuration Release \
       --no-build \
-      /p:CollectCoverage=true \
-      /p:CoverletOutputFormat=opencover \
-      /p:CoverletOutput=./TestResults/coverage.opencover.xml
+      --logger trx \
+      --results-directory "$(Build.SourcesDirectory)/TestResults" \
+      --collect:"XPlat Code Coverage" \
+      -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=opencover
+
+    echo "===== COVERAGE FILES ====="
+    find "$(Build.SourcesDirectory)/TestResults" \
+      -type f -name "coverage.opencover.xml" -print
+
+    echo "===== TEST RESULT FILES ====="
+    find "$(Build.SourcesDirectory)/TestResults" \
+      -type f -name "*.trx" -print
   displayName: 'Run tests and collect coverage'
 
-# End analysis and upload results
+# Step 7: Remove unsupported branch-analysis property
 - script: |
-    /home/azureuser/.dotnet/tools/dotnet-sonarscanner end \
-      /d:sonar.token="$SONAR_TOKEN"
-  displayName: 'Complete SonarQube analysis'
-  condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/testing'))
-  env:
-    SONAR_TOKEN: $(SONAR_TOKEN)
+    set -eu
 
-  
-# Publish Quality Gate result
+    python3 - <<'PY'
+    import json
+    import os
 
-- script: |
-    echo "=== Workspace ==="
-    pwd
+    raw = os.environ.get("SONARQUBE_SCANNER_PARAMS")
 
-    echo "=== Search for Sonar report metadata ==="
-    find . -type f -name "report-task.txt" -print 2>/dev/null
+    if not raw:
+        raise SystemExit(
+            "ERROR: SONARQUBE_SCANNER_PARAMS is missing. "
+            "Check SonarQubePrepare and extension behavior."
+        )
 
-    echo "=== SonarScanner output directory ==="
-    if [ -d ".sonarqube" ]; then
-      find .sonarqube -maxdepth 5 -type f -print | head -80
-    else
-      echo ".sonarqube directory not found"
-    fi
-  displayName: 'Diagnose SonarScanner report location'
-  condition: always()
+    params = json.loads(raw)
 
-# Wait for SonarQube processing and enforce Quality Gate
-- script: |
-    set -euo pipefail
+    if not isinstance(params, dict):
+        raise SystemExit("ERROR: Unexpected scanner parameters format.")
 
-    REPORT_FILE=".sonarqube/out/.sonar/report-task.txt"
-    SONAR_URL="http://10.30.3.4:9000"
+    had_branch = "sonar.branch.name" in params
+    params.pop("sonar.branch.name", None)
 
-    if [ ! -f "$REPORT_FILE" ]; then
-      echo "ERROR: SonarQube report-task.txt not found"
-      exit 1
-    fi
+    value = json.dumps(params, separators=(",", ":"))
+    print("##vso[task.setvariable variable=SONARQUBE_SCANNER_PARAMS]" + value)
 
-    CE_TASK_ID=$(sed -n 's/^ceTaskId=//p' "$REPORT_FILE" | head -n 1)
+    print("Branch parameter existed:", had_branch)
+    print("Removed unsupported branch parameter.")
+    PY
+  displayName: 'Remove unsupported SonarQube branch parameter'
 
-    if [ -z "$CE_TASK_ID" ]; then
-      echo "ERROR: Could not find ceTaskId"
-      exit 1
-    fi
+# Step 8: Analyze
+- task: SonarQubeAnalyze@8
+  displayName: 'Run SonarQube Analysis'
+  inputs:
+    jdkversion: 'JAVA_HOME'
 
-    echo "Waiting for SonarQube Compute Engine..."
+# Step 9: Wait for Quality Gate
+- task: SonarQubePublish@8
+  displayName: 'Publish SonarQube Quality Gate'
+  inputs:
+    pollingTimeoutSec: '300'
 
-    for i in $(seq 1 60); do
-      RESPONSE=$(curl -fsS -u "$SONAR_TOKEN:" \
-        "$SONAR_URL/api/ce/task?id=$CE_TASK_ID")
+# Step 10: Publish test results
+- task: PublishTestResults@2
+  displayName: 'Publish test results'
+  condition: succeededOrFailed()
+  inputs:
+    testResultsFormat: 'VSTest'
+    testResultsFiles: '$(Build.SourcesDirectory)/TestResults/**/*.trx'
+    failTaskOnFailedTests: true
+    failTaskOnFailureToPublishResults: false
 
-      STATUS=$(echo "$RESPONSE" | jq -r '.task.status')
-
-      echo "SonarQube processing status: $STATUS"
-
-      case "$STATUS" in
-        SUCCESS)
-          ANALYSIS_ID=$(echo "$RESPONSE" | jq -r '.task.analysisId // empty')
-          break
-          ;;
-        FAILED|CANCELED)
-          echo "ERROR: SonarQube background analysis $STATUS"
-          exit 1
-          ;;
-      esac
-
-      sleep 5
-    done
-
-    if [ -z "${ANALYSIS_ID:-}" ]; then
-      echo "ERROR: Analysis did not complete or analysis ID is missing"
-      exit 1
-    fi
-
-    echo "Checking Quality Gate..."
-
-    GATE_RESPONSE=$(curl -fsS -u "$SONAR_TOKEN:" \
-      --get \
-      --data-urlencode "analysisId=$ANALYSIS_ID" \
-      "$SONAR_URL/api/qualitygates/project_status")
-
-    GATE_STATUS=$(echo "$GATE_RESPONSE" | jq -r '.projectStatus.status')
-
-    echo "Quality Gate result: $GATE_STATUS"
-
-    case "$GATE_STATUS" in
-      OK)
-        echo "Quality Gate PASSED"
-        ;;
-      ERROR)
-        echo "Quality Gate FAILED"
-        echo "$GATE_RESPONSE" | jq '.projectStatus.conditions'
-        exit 1
-        ;;
-      WARN)
-        echo "Quality Gate returned WARN"
-        exit 1
-        ;;
-      NONE)
-        echo "ERROR: No Quality Gate is associated with this analysis"
-        exit 1
-        ;;
-      *)
-        echo "ERROR: Unexpected Quality Gate result: $GATE_STATUS"
-        exit 1
-        ;;
-    esac
-  displayName: 'Wait for and enforce Quality Gate'
-  condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/testing'))
-  env:
-    SONAR_TOKEN: $(SONAR_TOKEN)
-
+# Step 11: Publish downloadable test/coverage artifacts
+- task: PublishPipelineArtifact@1
+  displayName: 'Publish test and coverage files'
+  condition: succeededOrFailed()
+  inputs:
+    targetPath: '$(Build.SourcesDirectory)/TestResults'
+    artifact: 'ChatApp-Test-Results'
+    publishLocation: 'pipeline'
