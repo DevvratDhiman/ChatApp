@@ -131,3 +131,28 @@ steps:
     targetPath: '$(Build.SourcesDirectory)/TestResults'
     artifact: 'ChatApp-Test-Results'
     publishLocation: 'pipeline'
+
+# Step 12: Create deployment-ready API output
+- script: |
+    set -eu
+
+    dotnet publish ChatApp.Api/ChatApp.Api.csproj \
+      --configuration Release \
+      --no-build \
+      --no-restore \
+      --output "$(Build.ArtifactStagingDirectory)/ChatApp-API"
+
+    test -f "$(Build.ArtifactStagingDirectory)/ChatApp-API/ChatApp.Api.dll"
+
+    echo "===== API PACKAGE ====="
+    ls -lah "$(Build.ArtifactStagingDirectory)/ChatApp-API"
+
+  displayName: 'Prepare API deployment package'
+
+# Step 13: Publish deployment artifact
+- task: PublishPipelineArtifact@1
+  displayName: 'Publish ChatApp API artifact'
+  inputs:
+    targetPath: '$(Build.ArtifactStagingDirectory)/ChatApp-API'
+    artifact: 'ChatApp-API'
+    publishLocation: 'pipeline'
