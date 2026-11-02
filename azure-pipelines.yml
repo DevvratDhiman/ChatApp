@@ -66,3 +66,11 @@ steps:
   condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/testing'))
   env:
     SONAR_TOKEN: $(SONAR_TOKEN)
+
+  
+# Publish Quality Gate result
+- task: SonarQubePublish@8
+  displayName: 'Check SonarQube Quality Gate'
+  condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/testing'))
+  inputs:
+    pollingTimeoutSec: '300'
