@@ -69,8 +69,90 @@ steps:
 
   
 # Publish Quality Gate result
-- task: SonarQubePublish@8
-  displayName: 'Check SonarQube Quality Gate'
+
+# Wait for SonarQube processing and enforce Quality Gate
+- script: |
+    set -euo pipefail
+
+    REPORT_FILE=".sonarqube/out/.sonar/report-task.txt"
+    SONAR_URL="http://10.30.3.4:9000"
+
+    if [ ! -f "$REPORT_FILE" ]; then
+      echo "ERROR: SonarQube report-task.txt not found"
+      exit 1
+    fi
+
+    CE_TASK_ID=$(sed -n 's/^ceTaskId=//p' "$REPORT_FILE" | head -n 1)
+
+    if [ -z "$CE_TASK_ID" ]; then
+      echo "ERROR: Could not find ceTaskId"
+      exit 1
+    fi
+
+    echo "Waiting for SonarQube Compute Engine..."
+
+    for i in $(seq 1 60); do
+      RESPONSE=$(curl -fsS -u "$SONAR_TOKEN:" \
+        "$SONAR_URL/api/ce/task?id=$CE_TASK_ID")
+
+      STATUS=$(echo "$RESPONSE" | jq -r '.task.status')
+
+      echo "SonarQube processing status: $STATUS"
+
+      case "$STATUS" in
+        SUCCESS)
+          ANALYSIS_ID=$(echo "$RESPONSE" | jq -r '.task.analysisId // empty')
+          break
+          ;;
+        FAILED|CANCELED)
+          echo "ERROR: SonarQube background analysis $STATUS"
+          exit 1
+          ;;
+      esac
+
+      sleep 5
+    done
+
+    if [ -z "${ANALYSIS_ID:-}" ]; then
+      echo "ERROR: Analysis did not complete or analysis ID is missing"
+      exit 1
+    fi
+
+    echo "Checking Quality Gate..."
+
+    GATE_RESPONSE=$(curl -fsS -u "$SONAR_TOKEN:" \
+      --get \
+      --data-urlencode "analysisId=$ANALYSIS_ID" \
+      "$SONAR_URL/api/qualitygates/project_status")
+
+    GATE_STATUS=$(echo "$GATE_RESPONSE" | jq -r '.projectStatus.status')
+
+    echo "Quality Gate result: $GATE_STATUS"
+
+    case "$GATE_STATUS" in
+      OK)
+        echo "Quality Gate PASSED"
+        ;;
+      ERROR)
+        echo "Quality Gate FAILED"
+        echo "$GATE_RESPONSE" | jq '.projectStatus.conditions'
+        exit 1
+        ;;
+      WARN)
+        echo "Quality Gate returned WARN"
+        exit 1
+        ;;
+      NONE)
+        echo "ERROR: No Quality Gate is associated with this analysis"
+        exit 1
+        ;;
+      *)
+        echo "ERROR: Unexpected Quality Gate result: $GATE_STATUS"
+        exit 1
+        ;;
+    esac
+  displayName: 'Wait for and enforce Quality Gate'
   condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/testing'))
-  inputs:
-    pollingTimeoutSec: '300'
+  env:
+    SONAR_TOKEN: $(SONAR_TOKEN)
+
