@@ -1,0 +1,158 @@
+
+trigger:
+  branches:
+    include:
+      - testing
+
+# Keep PR validation separate for now.
+# This pipeline intentionally scans testing as main-branch analysis.
+
+pool:
+  name: ChatApp-Shared-Lab
+
+steps:
+# Step 1: Checkout complete Git history for SCM analysis
+- checkout: self
+  fetchDepth: 0
+
+# Step 2: Verify existing agent environment
+- script: |
+    set -eu
+    echo "===== ENVIRONMENT ====="
+    hostname
+    whoami
+    dotnet --version
+    command -v dotnet
+    command -v python3
+    command -v curl
+    command -v jq
+  displayName: 'Verify agent environment'
+
+# Step 3: Prepare SonarQube analysis
+- task: SonarQubePrepare@8
+  displayName: 'Prepare SonarQube Analysis'
+  inputs:
+    SonarQube: 'SonarQube-ChatApp'
+    scannerMode: 'dotnet'
+    projectKey: 'chatapp-api-ado-tester'
+    extraProperties: |
+      sonar.cs.opencover.reportsPaths=$(Build.SourcesDirectory)/TestResults/**/coverage.opencover.xml
+
+# Step 4: Restore
+- script: |
+    dotnet restore ChatApp.slnx
+  displayName: 'Restore NuGet packages'
+
+# Step 5: Build
+- script: |
+    dotnet build ChatApp.slnx --configuration Release --no-restore
+  displayName: 'Build solution'
+
+# Step 6: Test and generate OpenCover coverage
+- script: |
+    set -eu
+
+    dotnet test ChatApp.Api.Tests/ChatApp.Api.Tests.csproj \
+      --configuration Release \
+      --no-build \
+      --logger trx \
+      --results-directory "$(Build.SourcesDirectory)/TestResults" \
+      --collect:"XPlat Code Coverage" \
+      -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=opencover
+
+    echo "===== COVERAGE FILES ====="
+    find "$(Build.SourcesDirectory)/TestResults" \
+      -type f -name "coverage.opencover.xml" -print
+
+    echo "===== TEST RESULT FILES ====="
+    find "$(Build.SourcesDirectory)/TestResults" \
+      -type f -name "*.trx" -print
+  displayName: 'Run tests and collect coverage'
+
+# Step 7: Remove unsupported branch-analysis property
+- script: |
+    set -eu
+
+    python3 - <<'PY'
+    import json
+    import os
+
+    raw = os.environ.get("SONARQUBE_SCANNER_PARAMS")
+
+    if not raw:
+        raise SystemExit(
+            "ERROR: SONARQUBE_SCANNER_PARAMS is missing. "
+            "Check SonarQubePrepare and extension behavior."
+        )
+
+    params = json.loads(raw)
+
+    if not isinstance(params, dict):
+        raise SystemExit("ERROR: Unexpected scanner parameters format.")
+
+    had_branch = "sonar.branch.name" in params
+    params.pop("sonar.branch.name", None)
+
+    value = json.dumps(params, separators=(",", ":"))
+    print("##vso[task.setvariable variable=SONARQUBE_SCANNER_PARAMS]" + value)
+
+    print("Branch parameter existed:", had_branch)
+    print("Removed unsupported branch parameter.")
+    PY
+  displayName: 'Remove unsupported SonarQube branch parameter'
+
+# Step 8: Analyze
+- task: SonarQubeAnalyze@8
+  displayName: 'Run SonarQube Analysis'
+  inputs:
+    jdkversion: 'JAVA_HOME'
+
+# Step 9: Wait for Quality Gate
+- task: SonarQubePublish@8
+  displayName: 'Publish SonarQube Quality Gate'
+  inputs:
+    pollingTimeoutSec: '300'
+
+# Step 10: Publish test results
+- task: PublishTestResults@2
+  displayName: 'Publish test results'
+  condition: succeededOrFailed()
+  inputs:
+    testResultsFormat: 'VSTest'
+    testResultsFiles: '$(Build.SourcesDirectory)/TestResults/**/*.trx'
+    failTaskOnFailedTests: true
+    failTaskOnFailureToPublishResults: false
+
+# Step 11: Publish downloadable test/coverage artifacts
+- task: PublishPipelineArtifact@1
+  displayName: 'Publish test and coverage files'
+  condition: succeededOrFailed()
+  inputs:
+    targetPath: '$(Build.SourcesDirectory)/TestResults'
+    artifact: 'ChatApp-Test-Results'
+    publishLocation: 'pipeline'
+
+# Step 12: Create deployment-ready API output
+- script: |
+    set -eu
+
+    dotnet publish ChatApp.Api/ChatApp.Api.csproj \
+      --configuration Release \
+      --no-build \
+      --no-restore \
+      --output "$(Build.ArtifactStagingDirectory)/ChatApp-API"
+
+    test -f "$(Build.ArtifactStagingDirectory)/ChatApp-API/ChatApp.Api.dll"
+
+    echo "===== API PACKAGE ====="
+    ls -lah "$(Build.ArtifactStagingDirectory)/ChatApp-API"
+
+  displayName: 'Prepare API deployment package'
+
+# Step 13: Publish deployment artifact
+- task: PublishPipelineArtifact@1
+  displayName: 'Publish ChatApp API artifact'
+  inputs:
+    targetPath: '$(Build.ArtifactStagingDirectory)/ChatApp-API'
+    artifact: 'ChatApp-API'
+    publishLocation: 'pipeline'
