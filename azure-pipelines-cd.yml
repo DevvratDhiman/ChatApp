@@ -1,0 +1,38 @@
+
+trigger: none
+pr: none
+
+resources:
+  pipelines:
+    - pipeline: chatappCI
+      source: DevvratDhiman.ChatApp
+      trigger:
+        branches:
+          include:
+            - testing
+
+pool:
+  name: ChatApp-Shared-Lab
+
+steps:
+  # Step 1: Download API artifact from triggering CI run
+  - download: chatappCI
+    artifact: ChatApp-API
+
+  # Step 2: Verify downloaded package
+  - script: |
+      set -eu
+
+      PACKAGE="$(Pipeline.Workspace)/chatappCI/ChatApp-API"
+
+      echo "===== DOWNLOADED API PACKAGE ====="
+      ls -lah "$PACKAGE"
+
+      test -f "$PACKAGE/ChatApp.Api.dll"
+      test -f "$PACKAGE/ChatApp.Api.deps.json"
+      test -f "$PACKAGE/ChatApp.Api.runtimeconfig.json"
+      test -f "$PACKAGE/Npgsql.dll"
+      test -f "$PACKAGE/appsettings.json"
+
+      echo "Package verification successful."
+    displayName: 'Verify CI deployment artifact'
