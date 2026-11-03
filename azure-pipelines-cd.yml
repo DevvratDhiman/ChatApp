@@ -15,11 +15,11 @@ pool:
   name: ChatApp-Shared-Lab
 
 steps:
-  # Step 1: Download API artifact from triggering CI run
+  # 1. Download the exact triggering CI run's artifact
   - download: chatappCI
     artifact: ChatApp-API
 
-  # Step 2: Verify downloaded package
+  # 2. Verify package and deployment prerequisites
   - script: |
       set -eu
 
@@ -28,11 +28,41 @@ steps:
       echo "===== DOWNLOADED API PACKAGE ====="
       ls -lah "$PACKAGE"
 
-      test -f "$PACKAGE/ChatApp.Api.dll"
-      test -f "$PACKAGE/ChatApp.Api.deps.json"
-      test -f "$PACKAGE/ChatApp.Api.runtimeconfig.json"
-      test -f "$PACKAGE/Npgsql.dll"
-      test -f "$PACKAGE/appsettings.json"
+      test -s "$PACKAGE/ChatApp.Api.dll"
+      test -s "$PACKAGE/ChatApp.Api.deps.json"
+      test -s "$PACKAGE/ChatApp.Api.runtimeconfig.json"
+      test -s "$PACKAGE/Npgsql.dll"
+      test -s "$PACKAGE/appsettings.json"
 
       echo "Package verification successful."
     displayName: 'Verify CI deployment artifact'
+
+  # 3. Transfer package and deploy backend
+  - script: |
+      set -eu
+
+      BACKEND="10.20.2.4"
+      STAGING="/opt/chatapp-staging"
+      PACKAGE="$(Pipeline.Workspace)/chatappCI/ChatApp-API"
+      SSH_KEY="/home/azureuser/.ssh/chatapp-backend-deploy"
+
+      echo "===== CHECK DEPLOYMENT PREREQUISITES ====="
+      test -s "$SSH_KEY"
+      test -d "$PACKAGE"
+      test -s "$PACKAGE/ChatApp.Api.dll"
+
+      SSH_OPTS="-i $SSH_KEY -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes"
+
+      echo "===== UPLOAD APPLICATION PACKAGE ====="
+      scp $SSH_OPTS -r \
+        "$PACKAGE/." \
+        "jenkins-deploy@$BACKEND:$STAGING/"
+
+      echo "===== START BACKEND DEPLOYMENT ====="
+      ssh $SSH_OPTS \
+        "jenkins-deploy@$BACKEND" \
+        'sudo -n /usr/local/sbin/deploy-chatapp-backend'
+
+      echo "Backend deployment helper completed successfully."
+    displayName: 'Deploy ChatApp backend'
+    timeoutInMinutes: 10
