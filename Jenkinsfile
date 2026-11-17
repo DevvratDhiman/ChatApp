@@ -7,6 +7,13 @@ pipeline {
         disableConcurrentBuilds()
     }
 
+    environment {
+        ACR_NAME = 'chatappacr6789'
+        ACR_LOGIN_SERVER = 'chatappacr6789.azurecr.io'
+        UAMI_CLIENT_ID = '34fea658-575d-40f4-8560-c1119586cfe4'
+        BACKEND_HOST = '10.20.2.4'
+    }
+
     stages {
         stage('Checkout') {
             steps {
@@ -18,11 +25,19 @@ pipeline {
             steps {
                 sh '''
                     set -eu
+
                     echo "Agent: $(hostname)"
                     echo "Execution user: $(whoami)"
                     echo "HOME: $HOME"
+
                     dotnet --version
                     command -v dotnet
+
+                    docker --version
+                    docker info >/dev/null
+
+                    az version
+
                     test -x "$HOME/.dotnet/tools/dotnet-sonarscanner"
                     echo "SonarScanner found."
                 '''
@@ -37,8 +52,6 @@ pipeline {
 
                         SCANNER="$HOME/.dotnet/tools/dotnet-sonarscanner"
                         COVERAGE_REPORT="$WORKSPACE/ChatApp.Api.Tests/TestResults/coverage.opencover.xml"
-
-                        echo "Starting SonarQube analysis..."
 
                         echo "Restoring solution..."
                         dotnet restore ChatApp.slnx
@@ -55,7 +68,7 @@ pipeline {
                             --configuration Release \
                             --no-restore
 
-                        echo "Running API tests and collecting coverage..."
+                        echo "Running API tests..."
                         mkdir -p "$(dirname "$COVERAGE_REPORT")"
 
                         dotnet test ChatApp.Api.Tests/ChatApp.Api.Tests.csproj \
@@ -66,15 +79,12 @@ pipeline {
                             /p:CoverletOutputFormat=opencover \
                             /p:CoverletOutput="$COVERAGE_REPORT"
 
-                        echo "Verifying coverage report..."
                         test -s "$COVERAGE_REPORT"
                         ls -lh "$COVERAGE_REPORT"
 
                         echo "Submitting SonarQube analysis..."
                         "$SCANNER" end \
                             /d:sonar.token="$SONAR_AUTH_TOKEN"
-
-                        echo "SonarQube analysis submitted."
                     '''
                 }
             }
@@ -96,24 +106,7 @@ pipeline {
             }
         }
 
-        stage('Publish') {
-            steps {
-                sh '''
-                    set -eu
-
-                    dotnet publish ChatApp.Api/ChatApp.Api.csproj \
-                        --configuration Release \
-                        --no-build \
-                        --no-restore \
-                        --output "$WORKSPACE/publish"
-
-                    test -s "$WORKSPACE/publish/ChatApp.Api.dll"
-                    ls -lh "$WORKSPACE/publish"
-                '''
-            }
-        }
-
-        stage('Package & Archive Artifact') {
+        stage('Build Docker Image') {
             steps {
                 script {
                     def commitSha = sh(
@@ -121,31 +114,41 @@ pipeline {
                         returnStdout: true
                     ).trim()
 
-                    env.ARTIFACT_NAME =
-                        "chatapp-backend-${env.BUILD_NUMBER}-${commitSha}.tar.gz"
+                    env.IMAGE_TAG = "${env.BUILD_NUMBER}-${commitSha}"
+                    env.IMAGE = "${env.ACR_LOGIN_SERVER}/chatapp-api:${env.IMAGE_TAG}"
+
+                    echo "Building image: ${env.IMAGE}"
                 }
 
                 sh '''
                     set -eu
 
-                    test -f "$WORKSPACE/publish/ChatApp.Api.dll"
-
-                    tar -czf "$WORKSPACE/$ARTIFACT_NAME" \
-                        -C "$WORKSPACE/publish" .
-
-                    cd "$WORKSPACE"
-
-                    sha256sum "$ARTIFACT_NAME" \
-                        > "$ARTIFACT_NAME.sha256"
-
-                    echo "Artifact created:"
-                    ls -lh "$ARTIFACT_NAME" "$ARTIFACT_NAME.sha256"
+                    docker build \
+                        --pull \
+                        --build-arg BUILD_CONFIGURATION=Release \
+                        -f ChatApp.Api/Dockerfile \
+                        -t "$IMAGE" \
+                        .
                 '''
+            }
+        }
 
-                archiveArtifacts(
-                    artifacts: 'chatapp-backend-*.tar.gz,chatapp-backend-*.tar.gz.sha256',
-                    fingerprint: true
-                )
+        stage('Push Image to ACR') {
+            steps {
+                sh '''
+                    set -eu
+
+                    echo "Authenticating Jenkins agent with Azure..."
+                    az login --identity \
+                        --client-id "$UAMI_CLIENT_ID" >/dev/null
+
+                    az acr login --name "$ACR_NAME"
+
+                    echo "Pushing $IMAGE to ACR..."
+                    docker push "$IMAGE"
+
+                    echo "Image successfully pushed."
+                '''
             }
         }
 
@@ -161,46 +164,98 @@ pipeline {
                     sh '''
                         set -eu
 
-                        BACKEND="10.20.2.4"
-                        STAGING="/opt/chatapp-staging"
-                        ARTIFACT="$WORKSPACE/$ARTIFACT_NAME"
-                        CHECKSUM="$ARTIFACT.sha256"
-                        DEPLOY_DIR="$WORKSPACE/artifact-deploy"
+                        echo "Deploying image: $IMAGE"
 
-                        test -s "$ARTIFACT"
-                        test -s "$CHECKSUM"
-
-                        echo "Verifying artifact checksum..."
-                        cd "$WORKSPACE"
-                        sha256sum -c "$ARTIFACT_NAME.sha256"
-
-                        echo "Extracting deployment artifact..."
-                        rm -rf "$DEPLOY_DIR"
-                        mkdir -p "$DEPLOY_DIR"
-
-                        tar -xzf "$ARTIFACT" -C "$DEPLOY_DIR"
-
-                        test -s "$DEPLOY_DIR/ChatApp.Api.dll"
-
-                        echo "Uploading packaged application..."
-                        scp -r \
-                            -i "$SSH_KEY" \
-                            -o IdentitiesOnly=yes \
-                            -o BatchMode=yes \
-                            -o StrictHostKeyChecking=yes \
-                            "$DEPLOY_DIR/." \
-                            "$SSH_USER@$BACKEND:$STAGING/"
-
-                        echo "Starting backend deployment..."
                         ssh \
                             -i "$SSH_KEY" \
                             -o IdentitiesOnly=yes \
                             -o BatchMode=yes \
                             -o StrictHostKeyChecking=yes \
-                            "$SSH_USER@$BACKEND" \
-                            'sudo -n /usr/local/sbin/deploy-chatapp-backend'
+                            "$SSH_USER@$BACKEND_HOST" \
+                            "bash -s -- '$IMAGE' '$UAMI_CLIENT_ID'" <<'REMOTE'
 
-                        echo "Deployment script completed."
+                        set -eu
+
+                        IMAGE="$1"
+                        CLIENT_ID="$2"
+
+                        echo "Authenticating with Azure..."
+                        sudo -n az login --identity \
+                            --client-id "$CLIENT_ID" >/dev/null
+
+                        sudo -n az acr login --name chatappacr6789
+
+                        echo "Pulling Docker image..."
+                        sudo -n docker pull "$IMAGE"
+
+                        echo "Starting temporary test container..."
+                        sudo -n docker rm -f chatapp-api-test 2>/dev/null || true
+
+                        sudo -n docker run -d \
+                            --name chatapp-api-test \
+                            --env-file /etc/chatapp-db.env \
+                            -p 127.0.0.1:5081:8080 \
+                            "$IMAGE"
+
+                        echo "Checking API and database health..."
+
+                        HEALTHY=false
+
+                        for attempt in $(seq 1 30); do
+                            if curl -fsS \
+                                http://127.0.0.1:5081/health/database; then
+                                HEALTHY=true
+                                echo
+                                break
+                            fi
+
+                            sleep 2
+                        done
+
+                        if [ "$HEALTHY" != "true" ]; then
+                            echo "Test container failed health check."
+                            sudo -n docker logs --tail 100 chatapp-api-test || true
+                            sudo -n docker rm -f chatapp-api-test || true
+                            exit 1
+                        fi
+
+                        echo "Test passed. Preparing production container..."
+
+                        sudo -n docker rm -f chatapp-api-test
+
+                        echo "Stopping existing systemd application..."
+                        sudo -n systemctl disable --now chatapp-api.service
+
+                        echo "Removing previous production container if present..."
+                        sudo -n docker rm -f chatapp-api 2>/dev/null || true
+
+                        echo "Starting production backend container..."
+
+                        sudo -n docker run -d \
+                            --name chatapp-api \
+                            --restart unless-stopped \
+                            --env-file /etc/chatapp-db.env \
+                            -p 5080:8080 \
+                            "$IMAGE"
+
+                        echo "Verifying production container..."
+
+                        for attempt in $(seq 1 30); do
+                            if curl -fsS \
+                                http://127.0.0.1:5080/health/database; then
+                                echo
+                                echo "Production backend is healthy."
+                                exit 0
+                            fi
+
+                            sleep 2
+                        done
+
+                        echo "Production health check failed."
+                        sudo -n docker logs --tail 100 chatapp-api || true
+                        exit 1
+
+REMOTE
                     '''
                 }
             }
@@ -209,13 +264,15 @@ pipeline {
 
     post {
         success {
-            echo 'ChatApp CI completed successfully.'
+            echo 'ChatApp CI/CD pipeline completed successfully.'
         }
+
         failure {
-            echo 'ChatApp CI failed. Check the failed stage.'
+            echo 'ChatApp CI/CD pipeline failed. Check the stage logs.'
         }
+
         always {
-            echo 'CI pipeline finished.'
+            echo 'Pipeline execution finished.'
         }
     }
 }
