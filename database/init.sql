@@ -1,0 +1,5 @@
+﻿CREATE TABLE IF NOT EXISTS messages (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_name TEXT NOT NULL,
+    message_text TEXT NOT NULL
+);

@@ -1,0 +1,9 @@
+.git
+**/bin/
+**/obj/
+**/TestResults/
+ChatApp.Api.Tests/
+.vs/
+.env
+.env.*
+!.env.example

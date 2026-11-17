@@ -1,0 +1,52 @@
+﻿services:
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend
+    networks:
+      - frontend-network
+    restart: unless-stopped
+
+  backend:
+    image: chatappacr6789.azurecr.io/chatapp-api:v1
+    environment:
+      ConnectionStrings__ChatApp: "Host=database;Port=5432;Database=chatapp;Username=chatapp;Password=${POSTGRES_PASSWORD}"
+    depends_on:
+      database:
+        condition: service_healthy
+    networks:
+      - frontend-network
+      - database-network
+    restart: unless-stopped
+
+  database:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: chatapp
+      POSTGRES_USER: chatapp
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chatapp -d chatapp"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - database-network
+    restart: unless-stopped
+
+networks:
+  frontend-network:
+    driver: bridge
+  database-network:
+    driver: bridge
+
+volumes:
+  postgres-data:

@@ -1,5 +1,4 @@
 
-@'
 # Personal notes
 /z_ignore/
 
@@ -25,4 +24,3 @@
 .vscode/
 *.user
 *.suo
-'@ | Set-Content -Encoding utf8 .gitignore
