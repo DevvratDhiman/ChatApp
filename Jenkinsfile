@@ -151,6 +151,16 @@ pipeline {
                 '''
             }
         }
+                stage('Approve Deployment') {
+            steps {
+                timeout(time: 30, unit: 'MINUTES') {
+                    input(
+                        message: "Deploy ${IMAGE} to Backend VM (${BACKEND_HOST})?",
+                        ok: 'Deploy'
+                    )
+                }
+            }
+        }
 
         stage('Deploy Backend') {
             steps {
