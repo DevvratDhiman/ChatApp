@@ -152,7 +152,8 @@ pipeline {
                 '''
             }
         }
-                stage('Approve Deployment') {
+                
+        stage('Approve Deployment') {
             steps {
                 timeout(time: 30, unit: 'MINUTES') {
                     input(
@@ -163,29 +164,44 @@ pipeline {
             }
         }
 
-stage('Deploy Backend') {
-    steps {
-        withCredentials([
-            sshUserPrivateKey(
-                credentialsId: 'chatapp-backend-deploy',
-                keyFileVariable: 'SSH_KEY',
-                usernameVariable: 'SSH_USER'
-            )
-        ]) {
-            sh '''
-                set -eu
+        stage('Deploy Backend') {
+            steps {
+                withCredentials([
+                    sshUserPrivateKey(
+                        credentialsId: 'chatapp-backend-deploy',
+                        keyFileVariable: 'SSH_KEY',
+                        usernameVariable: 'SSH_USER'
+                    )
+                ]) {
+                    sh '''
+                        set -eu
 
-                echo "Deploying image: $IMAGE"
+                        echo "Deploying image: $IMAGE"
 
-                ssh \
-                    -i "$SSH_KEY" \
-                    -o IdentitiesOnly=yes \
-                    -o BatchMode=yes \
-                    -o StrictHostKeyChecking=yes \
-                    "$SSH_USER@$BACKEND_HOST" \
-                    "sudo -n /usr/local/sbin/deploy-chatapp-docker '$IMAGE' '$UAMI_CLIENT_ID'"
-            '''
+                        ssh \
+                            -i "$SSH_KEY" \
+                            -o IdentitiesOnly=yes \
+                            -o BatchMode=yes \
+                            -o StrictHostKeyChecking=yes \
+                            "$SSH_USER@$BACKEND_HOST" \
+                            "sudo -n /usr/local/sbin/deploy-chatapp-docker '$IMAGE' '$UAMI_CLIENT_ID'"
+                    '''
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            echo 'ChatApp CI/CD pipeline completed successfully.'
+        }
+
+        failure {
+            echo 'ChatApp CI/CD pipeline failed. Check the stage logs.'
+        }
+
+        always {
+            echo 'Pipeline execution finished.'
         }
     }
 }
-    }}
