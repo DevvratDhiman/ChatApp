@@ -32,4 +32,7 @@ ENV ASPNETCORE_URLS=http://+:8080
 
 EXPOSE 8080
 
+# Run the application as a non-root user
+USER $APP_UID
+
 ENTRYPOINT ["dotnet", "ChatApp.Api.dll"]

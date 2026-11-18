@@ -61,7 +61,8 @@ pipeline {
                             /k:"chatapp-api" \
                             /d:sonar.host.url="$SONAR_HOST_URL" \
                             /d:sonar.token="$SONAR_AUTH_TOKEN" \
-                            /d:sonar.cs.opencover.reportsPaths="$COVERAGE_REPORT"
+                            /d:sonar.cs.opencover.reportsPaths="$COVERAGE_REPORT" \
+                            /d:sonar.exclusions="frontend/**"
 
                         echo "Building solution..."
                         dotnet build ChatApp.slnx \
